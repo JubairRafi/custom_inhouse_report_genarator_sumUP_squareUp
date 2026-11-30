@@ -8,6 +8,7 @@ Reports show both Quantity and Net Sales £.
 from __future__ import annotations
 
 import datetime
+import functools
 import pathlib
 import sys
 
@@ -123,7 +124,8 @@ hr { border-color: #2d1050; }
 _DEFAULTS: dict = {
     "sq_df":            None,
     "sq_active_report": None,
-    "sq_reports":       {},
+    "sq_top_n":         10,     # Top report size: 10 or 5
+    "sq_reports":      {},
     "sq_excel_bytes":   None,
     "_sq_last_key":     None,
 }
@@ -271,9 +273,13 @@ st.markdown("---")
 st.markdown('<div class="section-label">📋 Select Report</div>', unsafe_allow_html=True)
 active = st.session_state.sq_active_report
 
+# Top-N switch (Top 10 / Top 5) for the best-sellers report
+sq_top_n = st.radio("🏆 Best sellers size", [10, 5], horizontal=True, key="sq_top_n",
+                    format_func=lambda v: f"Top {v}")
+
 bc1, bc2, bc3, bc4, bc5 = st.columns(5)
 _REPORTS = {
-    "top10":           ("🏆  Top 10", "sq_btn_top10"),
+    "top10":           (f"🏆  Top {sq_top_n}", "sq_btn_top10"),
     "worst5":          ("📉  Worst 5", "sq_btn_worst5"),
     "all_items":       ("📋  All Items", "sq_btn_all"),
     "category_totals": ("📊  Category Totals", "sq_btn_cat"),
@@ -310,6 +316,8 @@ def _generate(report_type: str) -> None:
     cats  = selected_cats  or None
     excl  = excluded_items or None
     fn    = _FN_MAP[report_type]
+    if report_type == "top10":
+        fn = functools.partial(fn, n=st.session_state.sq_top_n)
 
     # Determine which outlet tabs to build
     act_outlets = selected_outlets if selected_outlets else all_outlets
@@ -377,6 +385,7 @@ def _generate(report_type: str) -> None:
 if st.session_state.sq_active_report and file_ready:
     run_key = (
         st.session_state.sq_active_report,
+        st.session_state.sq_top_n,
         str(start_date), str(end_date),
         tuple(sorted(selected_outlets)),
         tuple(sorted(selected_cats)),

@@ -127,11 +127,11 @@ def _finalise_cats(df: pd.DataFrame) -> pd.DataFrame:
 # ── Public report functions ───────────────────────────────────────────────────
 
 def top10_sq(df, label, start, end,
-             outlets=None, categories=None, exclude_items=None):
+             outlets=None, categories=None, exclude_items=None, n=10):
     fdf  = filter_sq(df, start, end, outlets, categories, exclude_items)
     is_comb = (label == "Combined")
-    summ = _summarise_items(fdf, breakdown=is_comb).sort_values("Qty", ascending=False).head(10)
-    return _finalise_items(summ), _title("Top 10 Best Sellers", label, start, end)
+    summ = _summarise_items(fdf, breakdown=is_comb).sort_values("Qty", ascending=False).head(n)
+    return _finalise_items(summ), _title(f"Top {n} Best Sellers", label, start, end)
 
 
 def worst5_sq(df, label, start, end,

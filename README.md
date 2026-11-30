@@ -69,6 +69,8 @@ A single `.xlsx` file with three sheets:
 | **Kings Road** | Top 10 Kings Road only |
 | **St Martin** | Top 10 St Martin only |
 
+Use the **Top 10 / Top 5** switch above the report buttons to choose how many best sellers to show.
+
 Each sheet has:
 - Merged, colour-coded title row
 - Bold, coloured header row

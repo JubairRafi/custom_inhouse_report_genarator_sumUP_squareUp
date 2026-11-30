@@ -182,17 +182,17 @@ def ranked_single(
 # Named report helpers — kept thin so app.py stays simple
 # ---------------------------------------------------------------------------
 
-def top10_combined(kings_df, stmartin_df, start, end, categories=None, exclude_items=None):
-    """Top 10 Combined Best Sellers."""
+def top10_combined(kings_df, stmartin_df, start, end, categories=None, exclude_items=None, n=10):
+    """Top N (default 10) Combined Best Sellers."""
     return ranked_combined(kings_df, stmartin_df, start, end,
-                           n=10, ascending=False, categories=categories,
+                           n=n, ascending=False, categories=categories,
                            exclude_items=exclude_items, add_serial=True)
 
 
-def top10_single(df, outlet_label, start, end, categories=None, exclude_items=None):
-    """Top 10 Single-Outlet Best Sellers."""
+def top10_single(df, outlet_label, start, end, categories=None, exclude_items=None, n=10):
+    """Top N (default 10) Single-Outlet Best Sellers."""
     return ranked_single(df, outlet_label, start, end,
-                         n=10, ascending=False, categories=categories,
+                         n=n, ascending=False, categories=categories,
                          exclude_items=exclude_items, add_serial=True)
 
 

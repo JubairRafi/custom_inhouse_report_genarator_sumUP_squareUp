@@ -175,6 +175,7 @@ _SS_DEFAULTS = {
     "stmartin_df": None,
     "all_categories": [],      # union of categories from both files
     "active_report": None,     # "top10" | "worst5" | None
+    "top_n": 10,               # Top report size: 10 or 5
     "report_combined": None,
     "report_kings": None,
     "report_stmartin": None,
@@ -336,11 +337,15 @@ st.markdown('<div class="section-label">📋 Select Report</div>', unsafe_allow_
 # Determine which button is "active" to style it differently
 active = st.session_state.active_report
 
+# Top-N switch (Top 10 / Top 5) for the best-sellers report
+top_n = st.radio("🏆 Best sellers size", [10, 5], horizontal=True, key="top_n",
+                 format_func=lambda v: f"Top {v}")
+
 btn_col1, btn_col2, btn_col3, btn_col4 = st.columns([1, 1, 1, 1])
 
 with btn_col1:
     top10_type = "primary" if active == "top10" else "secondary"
-    if st.button("🏆  Top 10 Best Sellers", type=top10_type,
+    if st.button(f"🏆  Top {top_n} Best Sellers", type=top10_type,
                  use_container_width=True, key="btn_top10",
                  disabled=not files_ready):
         st.session_state.active_report = "top10"
@@ -391,9 +396,10 @@ def _generate(report_type: str):
     with st.spinner("Generating report…"):
         try:
             if report_type == "top10":
-                rc, tc = top10_combined(kdf, sdf, start_date, end_date, categories=cats, exclude_items=excl)
-                rk, tk = top10_single(kdf, "Kings", start_date, end_date, categories=cats, exclude_items=excl)
-                rs, ts = top10_single(sdf, "St Martin", start_date, end_date, categories=cats, exclude_items=excl)
+                n = st.session_state.top_n
+                rc, tc = top10_combined(kdf, sdf, start_date, end_date, categories=cats, exclude_items=excl, n=n)
+                rk, tk = top10_single(kdf, "Kings", start_date, end_date, categories=cats, exclude_items=excl, n=n)
+                rs, ts = top10_single(sdf, "St Martin", start_date, end_date, categories=cats, exclude_items=excl, n=n)
             elif report_type == "worst5":
                 rc, tc = worst5_combined(kdf, sdf, start_date, end_date, categories=cats, exclude_items=excl)
                 rk, tk = worst5_single(kdf, "Kings", start_date, end_date, categories=cats, exclude_items=excl)
@@ -445,6 +451,7 @@ if st.session_state.active_report and files_ready:
     # Regenerate only when report type or key inputs have changed
     run_key = (
         st.session_state.active_report,
+        st.session_state.top_n,
         str(start_date), str(end_date),
         tuple(sorted(selected_cats)),
         tuple(sorted(excluded_items)),
@@ -519,7 +526,7 @@ elif not files_ready:
         <strong style="color:#c8dff0;">St Martin</strong> Excel files above.</li>
     <li>Set your <strong style="color:#c8dff0;">date range</strong>.</li>
     <li>Optionally choose <strong style="color:#c8dff0;">categories</strong> to include.</li>
-    <li>Click a <strong style="color:#c8dff0;">report button</strong> — Top 10 or Worst 5.</li>
+    <li>Click a <strong style="color:#c8dff0;">report button</strong> — Top 10 / Top 5 or Worst 5.</li>
     <li>Preview and <strong style="color:#c8dff0;">download</strong> the Excel report.</li>
   </ol>
   <p style="color:#4a7a9e;margin:0;font-size:0.85rem;">

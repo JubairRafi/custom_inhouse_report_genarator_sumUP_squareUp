@@ -26,7 +26,7 @@ def _get_palette(title: str) -> dict:
             "total_bg": "FFFFFF", "total_fg": "000000",
             "alt_bg": "FFFFFF", "border": "000000"
         }
-    elif "best setup" in t or "best" in t or "top 10" in t:
+    elif "best setup" in t or "best" in t or "top " in t:
         return {
             "title_bg": "A7F3D0", "title_fg": "064E3B",   # Light green
             "header_bg": "D1FAE5", "header_fg": "065F46",
