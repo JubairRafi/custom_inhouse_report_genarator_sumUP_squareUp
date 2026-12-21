@@ -247,9 +247,29 @@ def _write_block(ws, df: pd.DataFrame, title: str, start_row: int, start_col: in
     return start_col + n_cols + 1   # gap column
 
 
+def _write_reports(ws, reports: dict[str, tuple[pd.DataFrame, str]], start_row: int) -> int:
+    """
+    Write one report type's blocks (Combined first, then outlets) side by side,
+    starting at `start_row`. Empty blocks are skipped.
+    Returns the next free row below the tallest block.
+    """
+    ordered = sorted(
+        reports.items(),
+        key=lambda kv: (0 if "Combined" in kv[0] else 1, kv[0]),
+    )
+    start_col = 1
+    max_rows  = 0
+    for _label, (df, title) in ordered:
+        if len(df) == 0:
+            continue
+        start_col = _write_block(ws, df, title, start_row=start_row, start_col=start_col)
+        max_rows  = max(max_rows, len(df) + 2)   # title + header + data/total rows
+    return start_row + max_rows
+
+
 def build_square_excel(reports: dict[str, tuple[pd.DataFrame, str]]) -> bytes:
     """
-    Build an Excel workbook placing all reports vertically on a single sheet.
+    Build an Excel workbook placing all reports side by side on a single sheet.
     """
     wb = openpyxl.Workbook()
     ws = wb.active
@@ -258,14 +278,51 @@ def build_square_excel(reports: dict[str, tuple[pd.DataFrame, str]]) -> bytes:
 
     ws.freeze_panes = "A3"
 
-    ordered = sorted(
-        reports.items(),
-        key=lambda kv: (0 if "Combined" in kv[0] else 1, kv[0]),
-    )
+    _write_reports(ws, reports, start_row=1)
 
-    start_col = 1
-    for label, (df, title) in ordered:
-        start_col = _write_block(ws, df, title, start_row=1, start_col=start_col)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+_BAD_SHEET_CHARS = set('[]:*?/\\')
+
+
+def _sheet_name(name: str, used: set[str]) -> str:
+    """Excel-safe, unique sheet name (max 31 chars, no []:*?/\\)."""
+    clean = "".join("-" if ch in _BAD_SHEET_CHARS else ch for ch in name).strip(" '")
+    clean = clean[:31] or "Sheet"
+    candidate, n = clean, 2
+    while candidate.lower() in used:
+        suffix = f" ({n})"
+        candidate = clean[:31 - len(suffix)] + suffix
+        n += 1
+    used.add(candidate.lower())
+    return candidate
+
+
+def build_template_workbook(
+    sheets: list[tuple[str, list[dict[str, tuple[pd.DataFrame, str]]]]],
+) -> bytes:
+    """
+    One sheet per template. Each template may hold several report types
+    (e.g. Top 5 + Worst 5); those stack top-to-bottom with a blank row between.
+    """
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    used: set[str] = set()
+
+    for name, blocks in sheets:
+        ws = wb.create_sheet(_sheet_name(name, used))
+        ws.sheet_view.showGridLines = False
+        row = 1
+        for reports in blocks:
+            next_row = _write_reports(ws, reports, start_row=row)
+            if next_row > row:
+                row = next_row + 1   # blank row between report types
+
+    if not wb.sheetnames:
+        wb.create_sheet("Empty")
 
     buf = io.BytesIO()
     wb.save(buf)

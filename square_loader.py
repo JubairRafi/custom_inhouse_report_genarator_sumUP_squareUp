@@ -7,6 +7,8 @@ Format: UTF-16, tab-separated, French column headers.
 from __future__ import annotations
 
 import io
+import re
+import unicodedata
 from datetime import date
 
 import pandas as pd
@@ -174,6 +176,37 @@ def get_items_sq(
     return sorted(d[COL_ITEM].dropna().astype(str).unique().tolist())
 
 
+def _normalise_text(text: str) -> str:
+    """Lower-case and strip accents: 'Annulé' -> 'annule'."""
+    decomposed = unicodedata.normalize("NFKD", str(text))
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).lower()
+
+
+def parse_keywords(text: str | list[str] | None) -> list[str]:
+    """'bag, annulé' -> ['bag', 'annulé'] (blank entries dropped)."""
+    if not text:
+        return []
+    parts = text if isinstance(text, list) else str(text).split(",")
+    return [p.strip() for p in parts if str(p).strip()]
+
+
+def match_keywords(items, keywords) -> list[str]:
+    """
+    Return the item names that contain any keyword as a whole word
+    (optionally plural), ignoring case and accents.
+
+    'bag' matches 'Paper Bag' and 'Bags' but NOT 'Baguette'.
+    'annulé' matches 'Croissant Annulé' and 'ANNULE'.
+    """
+    kws = [_normalise_text(k) for k in parse_keywords(keywords)]
+    if not kws:
+        return []
+    pattern = re.compile(
+        r"\b(?:" + "|".join(re.escape(k) for k in kws) + r")s?\b"
+    )
+    return [it for it in items if pattern.search(_normalise_text(it))]
+
+
 def filter_sq(
     df: pd.DataFrame,
     start_date: date,
@@ -181,6 +214,8 @@ def filter_sq(
     outlets: list[str] | None = None,
     categories: list[str] | None = None,
     exclude_items: list[str] | None = None,
+    include_items: list[str] | None = None,
+    exclude_keywords: list[str] | str | None = None,
 ) -> pd.DataFrame:
     mask = (
         (df[COL_DATE].dt.date >= start_date) &
@@ -191,6 +226,12 @@ def filter_sq(
         result = result[result[COL_OUTLET].isin(outlets)]
     if categories:
         result = result[result[COL_CATEGORY].isin(categories)]
+    if include_items:
+        result = result[result[COL_ITEM].isin(include_items)]
     if exclude_items:
         result = result[~result[COL_ITEM].isin(exclude_items)]
+    if exclude_keywords:
+        hits = match_keywords(result[COL_ITEM].unique(), exclude_keywords)
+        if hits:
+            result = result[~result[COL_ITEM].isin(hits)]
     return result

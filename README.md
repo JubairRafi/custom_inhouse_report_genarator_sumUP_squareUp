@@ -79,6 +79,33 @@ Each sheet has:
 
 ---
 
+## 📁 Templates (Square page)
+
+A template saves a report setup so you don't rebuild it every time.
+
+**Save one:** set the outlets, categories, excluded / *only these* products, auto-exclude words,
+visible columns and Top 10/5 on the Square page. Then, in **📁 Templates**, type a name, pick one or
+more report types (e.g. Top + Worst 5) and click **Save template**. Dates are not saved.
+
+**Run them:** upload the Square CSV, pick the dates, choose the templates and click **Run**.
+You get **one Excel file with one sheet per template**. When a template has several report types,
+they stack on that sheet.
+
+**Load into page** fills the settings with a template so you can tweak it, then save it again with *Overwrite* ticked.
+
+**Auto-exclude words** (default `bag, annulé`) remove any product whose name contains the word as a
+whole word, ignoring case and accents. `bag` removes *Paper Bag* and *Bags* but keeps *Baguette*.
+
+**Keeping templates on a hosted server:** templates are written to `templates.json`. Hosts like
+Railway wipe the disk on every redeploy, so either:
+- click **Download templates.json** and commit the file to this repo, or
+- attach a persistent volume and set the env var `SQ_TEMPLATES_PATH` to a file on it
+  (e.g. `/data/templates.json`).
+
+**Upload templates.json** + **Import** merges templates back in (same name = replaced).
+
+---
+
 ## 📁 File Structure
 
 ```
