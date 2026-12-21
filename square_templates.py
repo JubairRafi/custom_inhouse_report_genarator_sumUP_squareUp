@@ -57,6 +57,29 @@ REPORT_LABELS = {
     "weekly_by_day":   "📅 Weekly by Day",
 }
 
+# Choices for "Add this report": Top 10 and Top 5 are separate entries.
+# choice -> (report type, top_n)
+STEP_CHOICES = {
+    "top10":           ("top10", 10),
+    "top5":            ("top10", 5),
+    "worst5":          ("worst5", 10),
+    "all_items":       ("all_items", 10),
+    "category_totals": ("category_totals", 10),
+    "weekly_by_day":   ("weekly_by_day", 10),
+}
+STEP_CHOICE_LABELS = {
+    "top10": "🏆 Top 10", "top5": "🏆 Top 5",
+    **{k: v for k, v in REPORT_LABELS.items() if k != "top10"},
+}
+
+
+def choice_for(report: str, top_n: int = 10) -> str:
+    """('top10', 5) -> 'top5'; other reports map to themselves."""
+    if report == "top10":
+        return "top5" if top_n == 5 else "top10"
+    return report
+
+
 VISIBLE_COL_OPTIONS = ["#SL", "Category", "Qty", "Net Sales £"]
 DEFAULT_KEYWORDS = "bag, annulé"
 

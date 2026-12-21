@@ -353,11 +353,11 @@ def _sel_template() -> dict | None:
     return tpls.get_template(st.session_state.sq_templates, _sel_name())
 
 
-def _current_step(report: str) -> dict:
+def _current_step(report: str, top_n: int) -> dict:
     """Snapshot of the page filters as a template step."""
     return {
         "report":           report,
-        "top_n":            st.session_state.sq_top_n,
+        "top_n":            top_n,
         "outlets":          list(st.session_state.sq_outlets),
         "categories":       list(st.session_state.sq_cats),
         "exclude_items":    list(st.session_state.sq_excl),
@@ -392,7 +392,7 @@ def _on_add_step() -> None:
         _set_msg("error", f"A template called '{name}' already exists — pick it in the "
                           "Template list to add reports to it.")
         return
-    step = _current_step(st.session_state.sq_step_type)
+    step = _current_step(*tpls.STEP_CHOICES[st.session_state.sq_step_type])
     label = st.session_state.get("sq_step_label", "").strip()
     if label:
         step["label"] = label
@@ -428,7 +428,7 @@ def _on_step_load(idx: int) -> None:
     st.session_state.sq_vis_cols = clean["visible_cols"]
     st.session_state.sq_top_n    = clean["top_n"]
     st.session_state.sq_active_report = clean["report"]
-    st.session_state.sq_step_type     = clean["report"]
+    st.session_state.sq_step_type     = tpls.choice_for(clean["report"], clean["top_n"])
     st.session_state.sq_tpl_results   = None
     msg = (f"Loaded report {idx + 1} '{step['label']}' into the settings above. "
            "Change what you need, then click 💾 on that report to update it.")
@@ -440,7 +440,9 @@ def _on_step_update(idx: int) -> None:
     if tpl is None:
         return
     old  = tpl["reports"][idx]
-    step = _current_step(old["report"])
+    # Keeps the report type; a Top report takes the page's Top 10 / Top 5 switch
+    top_n = st.session_state.sq_top_n if old["report"] == "top10" else old["top_n"]
+    step = _current_step(old["report"], top_n)
     step["label"] = old["label"]
     _persist(tpls.replace_step(st.session_state.sq_templates, tpl["name"], idx, step),
              f"Report {idx + 1} '{old['label']}' updated with the current page filters.")
@@ -519,8 +521,9 @@ if st.session_state.get("sq_tpl_sel") not in tpl_names + [_NEW_TPL]:
     st.session_state.sq_tpl_sel = tpl_names[0] if tpl_names else _NEW_TPL
 if "_sync_step_type" in st.session_state:       # set by the report buttons below
     st.session_state.sq_step_type = st.session_state.pop("_sync_step_type")
-if st.session_state.get("sq_step_type") not in tpls.REPORT_FNS:
-    st.session_state.sq_step_type = st.session_state.sq_active_report or "top10"
+if st.session_state.get("sq_step_type") not in tpls.STEP_CHOICES:
+    st.session_state.sq_step_type = tpls.choice_for(
+        st.session_state.sq_active_report or "top10", st.session_state.sq_top_n)
 
 with st.expander(f"📁 Templates ({len(tpl_names)} saved) — run your whole routine in one click",
                  expanded=True):
@@ -592,11 +595,10 @@ with st.expander(f"📁 Templates ({len(tpl_names)} saved) — run your whole ro
     # ── Right: add the current settings as a report ──────────────────────────
     with tc2:
         st.markdown('<div class="section-label">➕ Add this report</div>', unsafe_allow_html=True)
-        type_labels = {**tpls.REPORT_LABELS, "top10": f"🏆 Top {st.session_state.sq_top_n}"}
-        st.selectbox("Report", list(tpls.REPORT_FNS), key="sq_step_type",
-                     format_func=type_labels.__getitem__,
-                     help="Top uses the Top 10 / Top 5 switch below.")
-        preview_step = tpls.normalise_step(_current_step(st.session_state.sq_step_type))
+        st.selectbox("Report", list(tpls.STEP_CHOICES), key="sq_step_type",
+                     format_func=tpls.STEP_CHOICE_LABELS.__getitem__)
+        preview_step = tpls.normalise_step(
+            _current_step(*tpls.STEP_CHOICES[st.session_state.sq_step_type]))
         st.text_input("Name (sheet name in Excel)", key="sq_step_label",
                       placeholder=preview_step["label"],
                       help="Leave empty to use the suggested name.")
@@ -650,7 +652,8 @@ for col, (rtype, (label, key)) in zip([bc1, bc2, bc3, bc4, bc5], _REPORTS.items(
                      key=key, disabled=not file_ready):
             st.session_state.sq_active_report = rtype
             st.session_state.sq_tpl_results   = None   # single report replaces template output
-            st.session_state["_sync_step_type"] = rtype  # template "Report" picker follows
+            st.session_state["_sync_step_type"] = tpls.choice_for(   # template "Report" picker follows
+                rtype, st.session_state.sq_top_n)
             st.rerun()
 
 if not file_ready:
