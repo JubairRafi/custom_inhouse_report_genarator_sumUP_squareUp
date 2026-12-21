@@ -393,6 +393,11 @@ def diagnose_step(step: dict, df: pd.DataFrame, start: date, end: date) -> str:
     Explain where the rows go: '1,204 rows in the dates → 610 after outlets
     → 0 after categories'. Used when a step produces no data.
     """
+    return " → ".join(f"{n:,} rows {label}" for label, n in diagnose_counts(step, df, start, end))
+
+
+def diagnose_counts(step: dict, df: pd.DataFrame, start: date, end: date) -> list[tuple[str, int]]:
+    """[(stage label, rows left), ...] for each filter the step uses, in order."""
     d = df[(df[COL_DATE].dt.date >= start) & (df[COL_DATE].dt.date <= end)]
     stages = [("in the date range", len(d))]
     if step.get("outlets"):
@@ -411,7 +416,7 @@ def diagnose_step(step: dict, df: pd.DataFrame, start: date, end: date) -> str:
         hits = match_keywords(d[COL_ITEM].unique(), step["exclude_keywords"])
         d = d[~d[COL_ITEM].isin(hits)]
         stages.append(("after auto-exclude words", len(d)))
-    return " → ".join(f"{n:,} rows {label}" for label, n in stages)
+    return stages
 
 
 def run_step(step: dict, df: pd.DataFrame, start: date, end: date,

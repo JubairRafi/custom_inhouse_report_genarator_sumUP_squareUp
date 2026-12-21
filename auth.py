@@ -55,45 +55,62 @@ def _clear_session() -> None:
         st.session_state.pop(key, None)
 
 
+_LOGIN_CSS = """
+<style>
+[data-testid='stSidebar'], [data-testid='stSidebarCollapsedControl'] { display: none !important; }
+.login-brand { text-align: center; margin: 6vh 0 18px 0; animation: ui-fade-up .4s ease both; }
+.login-brand .logo {
+  width: 56px; height: 56px; margin: 0 auto 12px auto; border-radius: 16px;
+  display: grid; place-items: center; font-size: 28px;
+  background: linear-gradient(135deg, #4F46E5, #7C3AED); box-shadow: 0 10px 24px rgba(79,70,229,.30);
+}
+.login-brand h2 { margin: 0; padding: 0; font-size: 1.45rem; font-weight: 700; color: #111827; }
+.login-brand p { margin: 4px 0 0 0; color: #6B7280; font-size: .9rem; }
+</style>
+"""
+
+
 def _render_login(expired: bool = False) -> None:
-    # Hide the sidebar (and its page navigation) on the login screen.
-    st.markdown(
-        "<style>[data-testid='stSidebar'], [data-testid='stSidebarCollapsedControl']"
-        " { display: none !important; }</style>",
-        unsafe_allow_html=True,
-    )
-    _, mid, _ = st.columns([1, 1, 1])
+    st.markdown(_LOGIN_CSS, unsafe_allow_html=True)
+    _, mid, _ = st.columns([1, 1.1, 1])
     with mid:
-        st.markdown("### 🔒 Sign in")
-        if expired:
-            st.info("Session expired — please log in again.")
-        with st.form("login_form", clear_on_submit=False):
-            username = st.text_input("Username")
-            password = st.text_input("Password", type="password")
-            submitted = st.form_submit_button("Log in", use_container_width=True)
-        if submitted:
-            if verify(username, password):
-                st.session_state["auth_ok"] = True
-                st.session_state["auth_user"] = username.strip()
-                st.session_state["auth_login_ts"] = time.time()
-                st.rerun()
-            else:
-                st.error("Invalid username or password.")
+        st.markdown(
+            '<div class="login-brand"><div class="logo">📊</div>'
+            '<h2>St George Reports</h2><p>Sign in to generate your sales reports</p></div>',
+            unsafe_allow_html=True,
+        )
+        with st.container(border=True, key="card_login"):
+            if expired:
+                st.info("Your session expired — please sign in again.", icon="⏱️")
+            with st.form("login_form", clear_on_submit=False, border=False):
+                username = st.text_input("Username", placeholder="Your username")
+                password = st.text_input("Password", type="password", placeholder="••••••••")
+                submitted = st.form_submit_button("Sign in", type="primary", width="stretch")
+            if submitted:
+                if verify(username, password):
+                    st.session_state["auth_ok"] = True
+                    st.session_state["auth_user"] = username.strip()
+                    st.session_state["auth_login_ts"] = time.time()
+                    st.rerun()
+                else:
+                    st.error("Invalid username or password.")
     st.stop()
 
 
 def require_login() -> None:
-    """Gate the current page. Renders a login form and stops if not authed."""
+    """Gate the app. Renders the sign-in card and stops if not signed in."""
     if st.session_state.get("auth_ok"):
         elapsed = time.time() - st.session_state.get("auth_login_ts", 0)
         if elapsed > SESSION_MAX_SECONDS:
             _clear_session()
             _render_login(expired=True)
             return  # unreachable (st.stop), kept for clarity
-        # Authenticated and within window — offer logout, then continue.
+        # Signed in and within the window — user box + sign out in the sidebar.
         with st.sidebar:
-            st.caption(f"Signed in as **{st.session_state.get('auth_user', '')}**")
-            if st.button("Log out", use_container_width=True):
+            left = max(0, int((SESSION_MAX_SECONDS - elapsed) // 60))
+            st.caption(f"👤 Signed in as **{st.session_state.get('auth_user', '')}**  \n"
+                       f"Session ends in about {left} min")
+            if st.button("Sign out", width="stretch", key="auth_sign_out"):
                 _clear_session()
                 st.rerun()
         return
