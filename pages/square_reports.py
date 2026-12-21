@@ -495,14 +495,9 @@ def _on_run_template() -> None:
         return
 
     results = tpls.run_template(tpl, df, start, end, get_outlets(df))
-    sheets = []
-    for res in results:
-        if res["error"]:
-            continue
-        if tpls.has_data(res):
-            sheets.append((res["label"], [res["reports"]]))
-        else:
-            res["warnings"].append("No data for these dates — left out of the Excel file.")
+    # Steps with no data already carry a warning explaining where the rows went
+    sheets = [(res["label"], [res["reports"]]) for res in results
+              if not res["error"] and tpls.has_data(res)]
 
     safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in tpl["name"]).strip("_")
     st.session_state.sq_tpl_results = {"name": tpl["name"], "results": results}

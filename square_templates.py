@@ -28,7 +28,7 @@ from datetime import date
 import pandas as pd
 
 from square_loader import (
-    COL_CATEGORY, COL_ITEM, COL_OUTLET,
+    COL_CATEGORY, COL_DATE, COL_ITEM, COL_OUTLET,
     match_keywords, parse_keywords,
 )
 from square_report_engine import (
@@ -365,6 +365,32 @@ def build_reports(
     return reports
 
 
+def diagnose_step(step: dict, df: pd.DataFrame, start: date, end: date) -> str:
+    """
+    Explain where the rows go: '1,204 rows in the dates → 610 after outlets
+    → 0 after categories'. Used when a step produces no data.
+    """
+    d = df[(df[COL_DATE].dt.date >= start) & (df[COL_DATE].dt.date <= end)]
+    stages = [("in the date range", len(d))]
+    if step.get("outlets"):
+        d = d[d[COL_OUTLET].isin(step["outlets"])]
+        stages.append(("after outlets", len(d)))
+    if step.get("categories"):
+        d = d[d[COL_CATEGORY].isin(step["categories"])]
+        stages.append(("after categories", len(d)))
+    if step.get("include_items"):
+        d = d[d[COL_ITEM].isin(step["include_items"])]
+        stages.append(("after 'only these products'", len(d)))
+    if step.get("exclude_items"):
+        d = d[~d[COL_ITEM].isin(step["exclude_items"])]
+        stages.append(("after excluded products", len(d)))
+    if step.get("exclude_keywords"):
+        hits = match_keywords(d[COL_ITEM].unique(), step["exclude_keywords"])
+        d = d[~d[COL_ITEM].isin(hits)]
+        stages.append(("after auto-exclude words", len(d)))
+    return " → ".join(f"{n:,} rows {label}" for label, n in stages)
+
+
 def run_step(step: dict, df: pd.DataFrame, start: date, end: date,
              all_outlets: list[str]) -> dict:
     """
@@ -385,6 +411,11 @@ def run_step(step: dict, df: pd.DataFrame, start: date, end: date,
             visible_cols=clean["visible_cols"],
             top_n=clean["top_n"],
         )
+        if not has_data(result):
+            result["warnings"].append(
+                "No data, so this report is left out of the Excel file. "
+                + diagnose_step(clean, df, start, end) + "."
+            )
     except Exception as exc:   # one bad step must not stop the others
         result["error"] = str(exc)
     return result
