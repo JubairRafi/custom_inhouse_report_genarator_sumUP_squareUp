@@ -132,7 +132,7 @@ _DEFAULTS: dict = {
     "sq_kw":            tpls.DEFAULT_KEYWORDS,
     "sq_vis_cols":      list(tpls.VISIBLE_COL_OPTIONS),
     # Templates
-    "sq_tpl_results":   None,   # list of per-template run results
+    "sq_tpl_results":   None,   # {"name", "results": [per-report result]}
     "sq_tpl_excel":     None,
     "sq_tpl_fname":     "",
     "sq_tpl_msg":       None,   # (level, text) feedback from template actions
@@ -320,8 +320,12 @@ st.markdown("---")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# TEMPLATES
+# TEMPLATES — a template is a routine: an ordered list of reports, each with
+# its own filters. Build it by setting the page filters and clicking "Add".
 # ─────────────────────────────────────────────────────────────────────────────
+_NEW_TPL = "➕ New template…"
+
+
 def _set_msg(level: str, text: str) -> None:
     st.session_state.sq_tpl_msg = (level, text)
 
@@ -337,27 +341,22 @@ def _persist(templates: list[dict], done_msg: str) -> None:
                             "Download templates.json below to keep it.")
 
 
-def _tpl_by_name(name: str) -> dict | None:
-    return next((t for t in st.session_state.sq_templates if t["name"] == name), None)
+def _sel_name() -> str:
+    """Name of the template being worked on ('' if a new one has no name yet)."""
+    sel = st.session_state.get("sq_tpl_sel") or _NEW_TPL
+    if sel == _NEW_TPL:
+        return st.session_state.get("sq_tpl_new", "").strip()
+    return sel
 
 
-def _on_save_template() -> None:
-    name  = st.session_state.get("sq_tpl_name", "").strip()
-    types = st.session_state.get("sq_tpl_types") or []
-    if not name:
-        _set_msg("error", "Give the template a name.")
-        return
-    if not types:
-        _set_msg("error", "Pick at least one report type for the template.")
-        return
-    exists = _tpl_by_name(name) is not None
-    if exists and not st.session_state.get("sq_tpl_overwrite"):
-        _set_msg("warning", f"A template called '{name}' already exists. "
-                            "Tick 'Overwrite' to replace it.")
-        return
-    tpl = {
-        "name":             name,
-        "reports":          types,
+def _sel_template() -> dict | None:
+    return tpls.get_template(st.session_state.sq_templates, _sel_name())
+
+
+def _current_step(report: str) -> dict:
+    """Snapshot of the page filters as a template step."""
+    return {
+        "report":           report,
         "top_n":            st.session_state.sq_top_n,
         "outlets":          list(st.session_state.sq_outlets),
         "categories":       list(st.session_state.sq_cats),
@@ -366,20 +365,60 @@ def _on_save_template() -> None:
         "exclude_keywords": parse_keywords(st.session_state.sq_kw),
         "visible_cols":     list(st.session_state.sq_vis_cols),
     }
-    templates = tpls.upsert_template(st.session_state.sq_templates, tpl)
-    _persist(templates, f"Template '{name}' {'updated' if exists else 'saved'}.")
-    st.session_state.sq_tpl_overwrite = False
 
 
-def _on_load_template() -> None:
-    tpl = _tpl_by_name(st.session_state.get("sq_tpl_sel", ""))
-    df  = st.session_state.sq_df
+def _step_summary(step: dict) -> str:
+    parts = [
+        "Outlets: " + (", ".join(step["outlets"]) or "all"),
+        "Categories: " + (", ".join(step["categories"]) or "all"),
+    ]
+    if step["include_items"]:
+        parts.append("Only: " + ", ".join(step["include_items"]))
+    if step["exclude_items"]:
+        parts.append(f"Excluding {len(step['exclude_items'])} product(s)")
+    if step["exclude_keywords"]:
+        parts.append("Auto-exclude: " + ", ".join(step["exclude_keywords"]))
+    parts.append("Columns: " + (", ".join(step["visible_cols"]) or "Item Name only"))
+    return " · ".join(parts)
+
+
+def _on_add_step() -> None:
+    sel  = st.session_state.get("sq_tpl_sel") or _NEW_TPL
+    name = _sel_name()
+    if not name:
+        _set_msg("error", "Type a name for the new template first.")
+        return
+    if sel == _NEW_TPL and tpls.get_template(st.session_state.sq_templates, name):
+        _set_msg("error", f"A template called '{name}' already exists — pick it in the "
+                          "Template list to add reports to it.")
+        return
+    step = _current_step(st.session_state.sq_step_type)
+    label = st.session_state.get("sq_step_label", "").strip()
+    if label:
+        step["label"] = label
+    label = tpls.normalise_step(step)["label"]
+    templates = tpls.add_step(st.session_state.sq_templates, name, step)
+    count = len(tpls.get_template(templates, name)["reports"])
+    _persist(templates, f"Added report {count} '{label}' to '{name}'.")
+    st.session_state.sq_tpl_sel    = name
+    st.session_state.sq_tpl_new    = ""
+    st.session_state.sq_step_label = ""
+
+
+def _on_step_move(idx: int, delta: int) -> None:
+    name = _sel_name()
+    _persist(tpls.move_step(st.session_state.sq_templates, name, idx, delta), "Order updated.")
+
+
+def _on_step_load(idx: int) -> None:
+    tpl, df = _sel_template(), st.session_state.sq_df
     if tpl is None or df is None:
         return
+    step = tpl["reports"][idx]
     try:
-        clean, warns = tpls.resolve_template(tpl, df)
+        clean, warns = tpls.resolve_step(step, df)
     except ValueError as exc:
-        _set_msg("error", f"Can't load '{tpl['name']}': {exc}")
+        _set_msg("error", f"Can't load '{step['label']}': {exc}")
         return
     st.session_state.sq_outlets  = clean["outlets"]
     st.session_state.sq_cats     = clean["categories"]
@@ -388,24 +427,48 @@ def _on_load_template() -> None:
     st.session_state.sq_kw       = ", ".join(clean["exclude_keywords"])
     st.session_state.sq_vis_cols = clean["visible_cols"]
     st.session_state.sq_top_n    = clean["top_n"]
-    st.session_state.sq_active_report = clean["reports"][0]
+    st.session_state.sq_active_report = clean["report"]
+    st.session_state.sq_step_type     = clean["report"]
     st.session_state.sq_tpl_results   = None
-    msg = f"Loaded '{tpl['name']}' into the settings above."
-    if warns:
-        _set_msg("warning", msg + " " + " · ".join(warns))
+    msg = (f"Loaded report {idx + 1} '{step['label']}' into the settings above. "
+           "Change what you need, then click 💾 on that report to update it.")
+    _set_msg("warning" if warns else "success", msg + (" " + " · ".join(warns) if warns else ""))
+
+
+def _on_step_update(idx: int) -> None:
+    tpl = _sel_template()
+    if tpl is None:
+        return
+    old  = tpl["reports"][idx]
+    step = _current_step(old["report"])
+    step["label"] = old["label"]
+    _persist(tpls.replace_step(st.session_state.sq_templates, tpl["name"], idx, step),
+             f"Report {idx + 1} '{old['label']}' updated with the current page filters.")
+
+
+def _on_step_remove(idx: int) -> None:
+    tpl = _sel_template()
+    if tpl is None:
+        return
+    label = tpl["reports"][idx]["label"]
+    templates = tpls.remove_step(st.session_state.sq_templates, tpl["name"], idx)
+    if tpls.get_template(templates, tpl["name"]) is None:
+        st.session_state.pop("sq_tpl_sel", None)
+        _persist(templates, f"Removed '{label}' — it was the last report, so "
+                            f"template '{tpl['name']}' was deleted.")
     else:
-        _set_msg("success", msg)
+        _persist(templates, f"Removed report '{label}'.")
 
 
 def _on_delete_template() -> None:
-    name = st.session_state.get("sq_tpl_sel", "")
+    name = _sel_name()
     if not st.session_state.get("sq_tpl_del_ok"):
         _set_msg("warning", "Tick 'Confirm delete' first.")
         return
-    templates = [t for t in st.session_state.sq_templates if t["name"] != name]
     st.session_state.sq_tpl_del_ok = False
-    st.session_state.pop("sq_tpl_sel", None)   # the selected name no longer exists
-    _persist(templates, f"Template '{name}' deleted.")
+    st.session_state.pop("sq_tpl_sel", None)
+    _persist(tpls.delete_template(st.session_state.sq_templates, name),
+             f"Template '{name}' deleted.")
 
 
 def _on_import_templates() -> None:
@@ -418,47 +481,33 @@ def _on_import_templates() -> None:
     except ValueError as exc:
         _set_msg("error", f"Import failed: {exc}")
         return
-    templates = list(st.session_state.sq_templates)
-    for tpl in incoming:
-        templates = tpls.upsert_template(templates, tpl)
-    _persist(templates, f"Imported {len(incoming)} template(s).")
+    _persist(tpls.import_templates(st.session_state.sq_templates, incoming),
+             f"Imported {len(incoming)} template(s).")
 
 
-def _on_run_templates() -> None:
-    df    = st.session_state.sq_df
-    names = st.session_state.get("sq_tpl_picks") or []
-    start = st.session_state.sq_start
-    end   = st.session_state.sq_end
-    if df is None or not names:
+def _on_run_template() -> None:
+    tpl, df = _sel_template(), st.session_state.sq_df
+    start, end = st.session_state.sq_start, st.session_state.sq_end
+    if tpl is None or df is None:
         return
     if start > end:
         _set_msg("error", "'From' date must be on or before the 'To' date.")
         return
 
-    outlets_all = get_outlets(df)
-    results, sheets = [], []
-    for name in names:
-        tpl = _tpl_by_name(name)
-        if tpl is None:
+    results = tpls.run_template(tpl, df, start, end, get_outlets(df))
+    sheets = []
+    for res in results:
+        if res["error"]:
             continue
-        try:
-            blocks, warns = tpls.run_template(tpl, df, start, end, outlets_all)
-        except Exception as exc:   # one bad template must not stop the others
-            results.append({"name": name, "blocks": [], "warnings": [], "error": str(exc)})
-            continue
-        has_data = any(len(rdf) > 1 for b in blocks for rdf, _ in b.values())
-        if not has_data:
-            warns = warns + ["No data for this date range — left out of the Excel file."]
+        if tpls.has_data(res):
+            sheets.append((res["label"], [res["reports"]]))
         else:
-            sheets.append((name, blocks))
-        results.append({"name": name, "report_names": _report_names(tpl),
-                        "blocks": blocks, "warnings": warns, "error": None})
+            res["warnings"].append("No data for these dates — left out of the Excel file.")
 
-    st.session_state.sq_tpl_results = results
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in tpl["name"]).strip("_")
+    st.session_state.sq_tpl_results = {"name": tpl["name"], "results": results}
     st.session_state.sq_tpl_excel   = build_template_workbook(sheets) if sheets else None
-    st.session_state.sq_tpl_fname   = (
-        f"Square_Templates_{start:%d-%m-%y}_to_{end:%d-%m-%y}.xlsx"
-    )
+    st.session_state.sq_tpl_fname   = f"Square_{safe}_{start:%d-%m-%y}_to_{end:%d-%m-%y}.xlsx"
     # Template output replaces any single report on screen
     st.session_state.sq_active_report = None
     st.session_state.sq_reports       = {}
@@ -467,35 +516,18 @@ def _on_run_templates() -> None:
     st.session_state.sq_tpl_msg       = None
 
 
-def _report_names(tpl: dict) -> list[str]:
-    """['Top 5', 'Worst 5'] — plain names of a template's report types."""
-    return [
-        f"Top {tpl['top_n']}" if r == "top10" else tpls.REPORT_LABELS[r].split(" ", 1)[1]
-        for r in tpl["reports"]
-    ]
+templates = st.session_state.sq_templates
+tpl_names = [t["name"] for t in templates]
 
+# Keep widget values valid before the widgets render
+if st.session_state.get("sq_tpl_sel") not in tpl_names + [_NEW_TPL]:
+    st.session_state.sq_tpl_sel = tpl_names[0] if tpl_names else _NEW_TPL
+if "_sync_step_type" in st.session_state:       # set by the report buttons below
+    st.session_state.sq_step_type = st.session_state.pop("_sync_step_type")
+if st.session_state.get("sq_step_type") not in tpls.REPORT_FNS:
+    st.session_state.sq_step_type = st.session_state.sq_active_report or "top10"
 
-def _describe(tpl: dict) -> str:
-    rep = " + ".join(_report_names(tpl))
-    parts = [
-        f"**{rep}**",
-        "Outlets: " + (", ".join(tpl["outlets"]) or "all"),
-        "Categories: " + (", ".join(tpl["categories"]) or "all"),
-    ]
-    if tpl["include_items"]:
-        parts.append("Only: " + ", ".join(tpl["include_items"]))
-    if tpl["exclude_items"]:
-        parts.append(f"Excluding {len(tpl['exclude_items'])} product(s)")
-    if tpl["exclude_keywords"]:
-        parts.append("Auto-exclude: " + ", ".join(tpl["exclude_keywords"]))
-    parts.append("Columns: " + ", ".join(tpl["visible_cols"]))
-    return " · ".join(parts)
-
-
-templates  = st.session_state.sq_templates
-tpl_names  = [t["name"] for t in templates]
-
-with st.expander(f"📁 Templates ({len(tpl_names)} saved) — run several reports at once",
+with st.expander(f"📁 Templates ({len(tpl_names)} saved) — run your whole routine in one click",
                  expanded=True):
     msg = st.session_state.sq_tpl_msg
     st.session_state.sq_tpl_msg = None          # show each message once
@@ -504,65 +536,82 @@ with st.expander(f"📁 Templates ({len(tpl_names)} saved) — run several repor
 
     tc1, tc2 = st.columns([3, 2], gap="large")
 
+    # ── Left: the template and its reports ───────────────────────────────────
     with tc1:
-        st.markdown('<div class="section-label">▶ Run templates</div>', unsafe_allow_html=True)
-        if tpl_names:
-            _prune_state("sq_tpl_picks", tpl_names)
-            st.multiselect(
-                "Templates to run (uses the dates above)",
-                options=tpl_names, key="sq_tpl_picks",
-                placeholder="Choose templates…",
-            )
-            picks = st.session_state.sq_tpl_picks
+        st.markdown('<div class="section-label">🗂 Template</div>', unsafe_allow_html=True)
+        st.selectbox("Template", tpl_names + [_NEW_TPL], key="sq_tpl_sel",
+                     label_visibility="collapsed")
+        is_new = st.session_state.sq_tpl_sel == _NEW_TPL
+        if is_new:
+            st.text_input("New template name", key="sq_tpl_new",
+                          placeholder="e.g. Weekly routine")
+            st.caption("Set the filters above, then use **➕ Add this report** on the right. "
+                       "The template is saved with its first report.")
+        cur_tpl = None if is_new else _sel_template()
+
+        if cur_tpl:
+            steps = cur_tpl["reports"]
+            for i, step in enumerate(steps):
+                with st.container(border=True):
+                    r1, r2 = st.columns([5, 3])
+                    with r1:
+                        st.markdown(f"**{i + 1}. {step['label']}**")
+                        st.caption(_step_summary(step))
+                    with r2:
+                        b = st.columns(5)
+                        b[0].button("↑", key=f"sq_step_up_{i}", help="Move up",
+                                    disabled=i == 0, on_click=_on_step_move, args=(i, -1),
+                                    use_container_width=True)
+                        b[1].button("↓", key=f"sq_step_dn_{i}", help="Move down",
+                                    disabled=i == len(steps) - 1, on_click=_on_step_move,
+                                    args=(i, 1), use_container_width=True)
+                        b[2].button("📥", key=f"sq_step_load_{i}",
+                                    help="Load this report's filters into the page",
+                                    disabled=not file_ready, on_click=_on_step_load, args=(i,),
+                                    use_container_width=True)
+                        b[3].button("💾", key=f"sq_step_upd_{i}",
+                                    help="Replace this report's filters with the current page "
+                                         "filters (keeps its name and report type)",
+                                    on_click=_on_step_update, args=(i,),
+                                    use_container_width=True)
+                        b[4].button("🗑", key=f"sq_step_rm_{i}", help="Remove this report",
+                                    on_click=_on_step_remove, args=(i,),
+                                    use_container_width=True)
+
             st.button(
-                f"▶  Run {len(picks)} template(s) → one Excel file",
+                f"▶  Run '{cur_tpl['name']}' → one Excel ({len(steps)} sheet(s))",
                 type="primary", use_container_width=True, key="sq_tpl_run",
-                disabled=not (file_ready and picks), on_click=_on_run_templates,
+                disabled=not file_ready, on_click=_on_run_template,
             )
             if not file_ready:
-                st.caption("Upload a Square CSV file above to run templates.")
-
-            st.markdown('<div class="section-label" style="margin-top:14px;">🗂 Manage</div>',
-                        unsafe_allow_html=True)
-            st.selectbox("Template", tpl_names, key="sq_tpl_sel")
-            sel_tpl = _tpl_by_name(st.session_state.sq_tpl_sel)
-            if sel_tpl:
-                st.caption(_describe(sel_tpl))
-            m1, m2, m3 = st.columns([1, 1, 1])
-            with m1:
-                st.button("Load into page", use_container_width=True, key="sq_tpl_load",
-                          disabled=not file_ready, on_click=_on_load_template,
-                          help="Fill the settings above with this template.")
-            with m2:
+                st.caption("Upload a Square CSV file above to run the template.")
+            d1, d2 = st.columns([1, 1])
+            with d1:
                 st.checkbox("Confirm delete", key="sq_tpl_del_ok")
-            with m3:
-                st.button("Delete", use_container_width=True, key="sq_tpl_del",
+            with d2:
+                st.button("Delete template", use_container_width=True, key="sq_tpl_del",
                           on_click=_on_delete_template)
-        else:
-            st.info("No templates yet. Set up the filters above, then save them "
-                    "as a template on the right.", icon="💡")
+        elif not is_new:
+            st.info("Pick a template.", icon="💡")
 
+    # ── Right: add the current settings as a report ──────────────────────────
     with tc2:
-        st.markdown('<div class="section-label">💾 Save current settings</div>',
-                    unsafe_allow_html=True)
-        st.text_input("Template name", key="sq_tpl_name",
-                      placeholder="e.g. Wine Bar – best & worst")
-        type_opts = list(tpls.REPORT_FNS)
+        st.markdown('<div class="section-label">➕ Add this report</div>', unsafe_allow_html=True)
         type_labels = {**tpls.REPORT_LABELS, "top10": f"🏆 Top {st.session_state.sq_top_n}"}
-        st.multiselect(
-            "Report types",
-            options=type_opts, key="sq_tpl_types",
-            format_func=type_labels.__getitem__,
-            placeholder="e.g. Top + Worst 5",
-            help="Several types share one sheet in the Excel file. "
-                 "Top uses the Top 10 / Top 5 switch below.",
+        st.selectbox("Report", list(tpls.REPORT_FNS), key="sq_step_type",
+                     format_func=type_labels.__getitem__,
+                     help="Top uses the Top 10 / Top 5 switch below.")
+        preview_step = tpls.normalise_step(_current_step(st.session_state.sq_step_type))
+        st.text_input("Name (sheet name in Excel)", key="sq_step_label",
+                      placeholder=preview_step["label"],
+                      help="Leave empty to use the suggested name.")
+        st.caption("Saves the current page filters — " + _step_summary(preview_step))
+        target = _sel_name()
+        st.button(
+            f"➕  Add to '{target}'" if target else "➕  Add to template",
+            use_container_width=True, key="sq_step_add",
+            disabled=not target, on_click=_on_add_step,
         )
-        if st.session_state.get("sq_tpl_name", "").strip() in tpl_names:
-            st.checkbox("Overwrite existing template", key="sq_tpl_overwrite")
-        st.button("💾  Save template", use_container_width=True, key="sq_tpl_save",
-                  on_click=_on_save_template)
-        st.caption("Saves: outlets, categories, excluded / only-these products, "
-                   "auto-exclude words, visible columns and Top 10/5. Dates are not saved.")
 
         st.markdown('<div class="section-label" style="margin-top:14px;">🔁 Backup</div>',
                     unsafe_allow_html=True)
@@ -606,6 +655,7 @@ for col, (rtype, (label, key)) in zip([bc1, bc2, bc3, bc4, bc5], _REPORTS.items(
                      key=key, disabled=not file_ready):
             st.session_state.sq_active_report = rtype
             st.session_state.sq_tpl_results   = None   # single report replaces template output
+            st.session_state["_sync_step_type"] = rtype  # template "Report" picker follows
             st.rerun()
 
 if not file_ready:
@@ -700,39 +750,39 @@ def _short(label: str, limit: int = 28) -> str:
 
 if st.session_state.sq_tpl_results:
     # ── Template run output ───────────────────────────────────────────────────
-    results = st.session_state.sq_tpl_results
+    run     = st.session_state.sq_tpl_results
+    results = run["results"]
     st.markdown("---")
     ok_count = sum(1 for r in results if not r["error"])
-    st.success(f"Ran {ok_count} of {len(results)} template(s) for "
+    st.success(f"Ran **{run['name']}**: {ok_count} of {len(results)} report(s) for "
                f"{st.session_state.sq_start:%d/%m/%y} – {st.session_state.sq_end:%d/%m/%y}.")
+    failed = [r["label"] for r in results if r["error"]]
+    if failed:
+        st.error("Not in the Excel file (see their tabs): " + ", ".join(failed))
 
-    outer = st.tabs([_short(f"📁 {r['name']}", 32) for r in results])
+    outer = st.tabs([_short(f"{'⚠️' if r['error'] else '📄'} {i + 1}. {r['label']}", 34)
+                     for i, r in enumerate(results)])
     for tab, res in zip(outer, results):
         with tab:
             if res["error"]:
-                st.error(f"Could not run this template: {res['error']}")
+                st.error(f"Could not run this report: {res['error']}")
                 continue
             for w in res["warnings"]:
                 st.warning(w)
-            labels, items = [], []
-            many = len(res["blocks"]) > 1
-            for rname, block in zip(res["report_names"], res["blocks"]):
-                for key, (rdf, title) in block.items():
-                    labels.append(_short(f"{rname} · {key}" if many else key, 32))
-                    items.append((rdf, title))
-            if not items:
+            keys = list(res["reports"])
+            if not keys:
                 st.info("No reports produced.")
                 continue
-            for inner, (rdf, title) in zip(st.tabs(labels), items):
+            for inner, key in zip(st.tabs([_short(k) for k in keys]), keys):
                 with inner:
-                    _preview(rdf, title)
+                    _preview(*res["reports"][key])
 
     st.markdown("---")
     dl_col, _ = st.columns([2, 3])
     with dl_col:
         if st.session_state.sq_tpl_excel:
             st.download_button(
-                label="⬇️  Download all templates (.xlsx, one sheet each)",
+                label="⬇️  Download Excel (.xlsx, one sheet per report)",
                 data=st.session_state.sq_tpl_excel,
                 file_name=st.session_state.sq_tpl_fname,
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -740,7 +790,7 @@ if st.session_state.sq_tpl_results:
                 key="sq_tpl_dl_xlsx",
             )
         else:
-            st.warning("None of the templates had data for these dates, so there's no file to download.")
+            st.warning("None of the reports had data for these dates, so there's no file to download.")
 
 elif st.session_state.sq_excel_bytes and st.session_state.sq_reports:
     reports    = st.session_state.sq_reports
@@ -791,8 +841,8 @@ elif not file_ready:
     <li>Upload your <strong style="color:#e9d5ff;">Square POS CSV export</strong> above.</li>
     <li>Select the <strong style="color:#e9d5ff;">outlets</strong> you want (or leave empty for all).</li>
     <li>Set your <strong style="color:#e9d5ff;">date range</strong> and optional <strong style="color:#e9d5ff;">category</strong> filter.</li>
-    <li>Click a <strong style="color:#e9d5ff;">report button</strong> to generate — or tick saved
-        <strong style="color:#e9d5ff;">templates</strong> and run them all into one Excel file.</li>
+    <li>Click a <strong style="color:#e9d5ff;">report button</strong> to generate — or run a saved
+        <strong style="color:#e9d5ff;">template</strong> to get your whole routine in one Excel file.</li>
     <li>Preview per-outlet tabs, then <strong style="color:#e9d5ff;">download</strong> the Excel report.</li>
   </ol>
   <p style="color:#7c3aed; margin:0; font-size:0.85rem;">

@@ -5,6 +5,10 @@ Saved report templates for the Square page, plus the shared
 "build the reports for one report type" logic used by both the manual
 report buttons and template runs.
 
+A template is a whole reporting routine: an ordered list of report *steps*,
+each with its own report type and filters. Running a template gives one
+Excel file with one sheet per step.
+
 No Streamlit code here — pure data logic, easy to test.
 
 Storage
@@ -56,51 +60,95 @@ REPORT_LABELS = {
 VISIBLE_COL_OPTIONS = ["#SL", "Category", "Qty", "Net Sales £"]
 DEFAULT_KEYWORDS = "bag, annulé"
 
-_LIST_KEYS = ("reports", "outlets", "categories", "exclude_items",
-              "include_items", "exclude_keywords", "visible_cols")
+_STEP_LIST_KEYS = ("outlets", "categories", "exclude_items",
+                   "include_items", "exclude_keywords", "visible_cols")
+_STEP_ORDER = ["label", "report", "top_n", "outlets", "categories",
+               "exclude_items", "include_items", "exclude_keywords", "visible_cols"]
 
 
-# ── Template schema ──────────────────────────────────────────────────────────
+# ── Naming ───────────────────────────────────────────────────────────────────
+
+def report_name(report: str, top_n: int = 10) -> str:
+    """'top10' + 5 -> 'Top 5'; 'weekly_by_day' -> 'Weekly by Day'."""
+    if report == "top10":
+        return f"Top {top_n}"
+    return REPORT_LABELS[report].split(" ", 1)[1]
+
+
+def default_step_label(step: dict, limit: int = 31) -> str:   # 31 = Excel sheet-name limit
+    """'Top 5 – Food Wine Bar', 'All Items – Pastry', 'Worst 5 – All categories'."""
+    cats = step.get("categories") or []
+    what = ", ".join(cats) if cats else "All categories"
+    label = f"{report_name(step['report'], step.get('top_n', 10))} – {what}"
+    return label if len(label) <= limit else label[:limit - 1].rstrip(", ") + "…"
+
+
+# ── Schema ───────────────────────────────────────────────────────────────────
+
+def normalise_step(raw: dict) -> dict:
+    """Validate one report step; unknown keys are dropped. Raises ValueError."""
+    if not isinstance(raw, dict):
+        raise ValueError("Each report in a template must be an object.")
+    report = str(raw.get("report", "")).strip()
+    if report not in REPORT_FNS:
+        raise ValueError(f"Unknown report type: '{report}'.")
+
+    step: dict = {"report": report}
+    for key in _STEP_LIST_KEYS:
+        val = raw.get(key) or []
+        if isinstance(val, str):
+            val = parse_keywords(val) if key == "exclude_keywords" else [val]
+        if not isinstance(val, list):
+            raise ValueError(f"'{key}' must be a list.")
+        step[key] = [str(v) for v in val if str(v).strip()]
+
+    try:
+        top_n = int(raw.get("top_n", 10))
+    except (TypeError, ValueError):
+        top_n = 10
+    step["top_n"] = top_n if top_n in (5, 10) else 10
+
+    if "visible_cols" in raw:
+        step["visible_cols"] = [c for c in step["visible_cols"] if c in VISIBLE_COL_OPTIONS]
+    else:
+        step["visible_cols"] = list(VISIBLE_COL_OPTIONS)
+
+    step["label"] = str(raw.get("label", "")).strip() or default_step_label(step)
+    return {k: step[k] for k in _STEP_ORDER}
+
 
 def normalise_template(raw: dict) -> dict:
-    """Validate one template dict; unknown keys are dropped. Raises ValueError."""
+    """
+    Validate one template: {name, reports: [step, ...]}.
+    Also converts the v1 shape (reports = list of type names + shared filters).
+    """
     if not isinstance(raw, dict):
         raise ValueError("Each template must be an object.")
     name = str(raw.get("name", "")).strip()
     if not name:
         raise ValueError("A template is missing its name.")
 
-    tpl: dict = {"name": name}
-    for key in _LIST_KEYS:
-        val = raw.get(key) or []
-        if isinstance(val, str):
-            val = parse_keywords(val) if key == "exclude_keywords" else [val]
-        if not isinstance(val, list):
-            raise ValueError(f"Template '{name}': '{key}' must be a list.")
-        tpl[key] = [str(v) for v in val if str(v).strip()]
+    reports = raw.get("reports") or []
+    if not isinstance(reports, list):
+        raise ValueError(f"Template '{name}': 'reports' must be a list.")
 
-    tpl["reports"] = [r for r in tpl["reports"] if r in REPORT_FNS]
-    if not tpl["reports"]:
-        raise ValueError(f"Template '{name}' has no valid report type.")
+    steps: list[dict] = []
+    for item in reports:
+        if isinstance(item, str):               # v1: shared filters on the template
+            shared = {k: v for k, v in raw.items() if k not in ("name", "reports")}
+            item = {**shared, "report": item}
+        try:
+            steps.append(normalise_step(item))
+        except ValueError as exc:
+            raise ValueError(f"Template '{name}': {exc}") from exc
 
-    try:
-        top_n = int(raw.get("top_n", 10))
-    except (TypeError, ValueError):
-        top_n = 10
-    tpl["top_n"] = top_n if top_n in (5, 10) else 10
-
-    tpl["visible_cols"] = [c for c in tpl["visible_cols"] if c in VISIBLE_COL_OPTIONS]
-    if "visible_cols" not in raw:
-        tpl["visible_cols"] = list(VISIBLE_COL_OPTIONS)
-
-    # Fixed key order keeps the JSON file tidy and diff-friendly
-    order = ["name", "reports", "top_n", "outlets", "categories",
-             "exclude_items", "include_items", "exclude_keywords", "visible_cols"]
-    return {k: tpl[k] for k in order}
+    if not steps:
+        raise ValueError(f"Template '{name}' has no reports.")
+    return {"name": name, "reports": steps}
 
 
 def templates_from_json(data: bytes | str) -> list[dict]:
-    """Parse a templates.json payload. Raises ValueError on bad content."""
+    """Parse a templates.json payload (v1 or v2). Raises ValueError on bad content."""
     try:
         obj = json.loads(data)
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
@@ -120,7 +168,7 @@ def templates_from_json(data: bytes | str) -> list[dict]:
 
 
 def templates_to_json(templates: list[dict]) -> bytes:
-    payload = {"version": 1, "templates": [normalise_template(t) for t in templates]}
+    payload = {"version": 2, "templates": [normalise_template(t) for t in templates]}
     return json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
 
 
@@ -140,43 +188,106 @@ def save_templates(templates: list[dict], path: pathlib.Path | None = None) -> N
     tmp.replace(path)   # atomic swap so a crash never leaves a half-written file
 
 
-def upsert_template(templates: list[dict], tpl: dict) -> list[dict]:
-    """Return a new list with `tpl` added, or replacing the same-named one."""
-    tpl = normalise_template(tpl)
-    out = [t for t in templates if t["name"] != tpl["name"]]
-    idx = next((i for i, t in enumerate(templates) if t["name"] == tpl["name"]), len(out))
-    out.insert(idx, tpl)
+# ── Editing (each returns a NEW list; caller saves it) ───────────────────────
+
+def _index(templates: list[dict], name: str) -> int:
+    for i, t in enumerate(templates):
+        if t["name"] == name:
+            return i
+    raise ValueError(f"No template called '{name}'.")
+
+
+def _with_steps(templates: list[dict], name: str, steps: list[dict]) -> list[dict]:
+    out = [dict(t) for t in templates]
+    out[_index(out, name)] = {"name": name, "reports": steps}
     return out
 
 
-# ── Resolving a template against the uploaded file ───────────────────────────
+def get_template(templates: list[dict], name: str) -> dict | None:
+    return next((t for t in templates if t["name"] == name), None)
 
-def resolve_template(tpl: dict, df: pd.DataFrame) -> tuple[dict, list[str]]:
+
+def add_step(templates: list[dict], name: str, step: dict) -> list[dict]:
+    """Append a step to template `name`, creating the template if needed."""
+    name = name.strip()
+    if not name:
+        raise ValueError("Give the template a name.")
+    step = normalise_step(step)
+    tpl = get_template(templates, name)
+    if tpl is None:
+        return [*templates, {"name": name, "reports": [step]}]
+    return _with_steps(templates, name, [*tpl["reports"], step])
+
+
+def replace_step(templates: list[dict], name: str, idx: int, step: dict) -> list[dict]:
+    steps = list(get_template(templates, name)["reports"])
+    steps[idx] = normalise_step(step)
+    return _with_steps(templates, name, steps)
+
+
+def move_step(templates: list[dict], name: str, idx: int, delta: int) -> list[dict]:
+    steps = list(get_template(templates, name)["reports"])
+    j = idx + delta
+    if not 0 <= j < len(steps):
+        return templates
+    steps[idx], steps[j] = steps[j], steps[idx]
+    return _with_steps(templates, name, steps)
+
+
+def remove_step(templates: list[dict], name: str, idx: int) -> list[dict]:
+    """Remove a step; a template left with no reports is deleted."""
+    steps = list(get_template(templates, name)["reports"])
+    del steps[idx]
+    if not steps:
+        return delete_template(templates, name)
+    return _with_steps(templates, name, steps)
+
+
+def delete_template(templates: list[dict], name: str) -> list[dict]:
+    return [t for t in templates if t["name"] != name]
+
+
+def import_templates(templates: list[dict], incoming: list[dict]) -> list[dict]:
+    """Merge: incoming templates replace same-named ones, others are appended."""
+    out = list(templates)
+    for tpl in incoming:
+        tpl = normalise_template(tpl)
+        names = [t["name"] for t in out]
+        if tpl["name"] in names:
+            out[names.index(tpl["name"])] = tpl
+        else:
+            out.append(tpl)
+    return out
+
+
+# ── Resolving a step against the uploaded file ───────────────────────────────
+
+def resolve_step(step: dict, df: pd.DataFrame) -> tuple[dict, list[str]]:
     """
     Drop outlets / categories / products the uploaded file doesn't contain,
-    returning (cleaned_template, warnings).
+    returning (cleaned_step, warnings). Raises ValueError if a filter that
+    was set matches nothing at all (an empty list would mean "all").
     """
-    tpl = dict(tpl)
+    step = dict(step)
     warnings: list[str] = []
 
     def _keep(key: str, available: set[str], what: str) -> None:
-        wanted = tpl.get(key) or []
+        wanted = step.get(key) or []
         kept   = [v for v in wanted if v in available]
         if wanted and not kept:
-            # An empty list means "all" — never silently widen the report.
-            raise ValueError(f"None of the template's {what} are in this file.")
+            raise ValueError(f"None of this report's {what} are in this file.")
         missing = [v for v in wanted if v not in available]
         if missing:
             warnings.append(f"{what.capitalize()} not in this file, skipped: {', '.join(missing)}")
-        tpl[key] = kept
+        step[key] = kept
 
     _keep("outlets",    set(df[COL_OUTLET].astype(str)),   "outlets")
     _keep("categories", set(df[COL_CATEGORY].astype(str)), "categories")
     items = set(df[COL_ITEM].astype(str))
     _keep("include_items", items, "only-these products")
     # Missing excluded products are harmless (nothing to exclude) — no warning.
-    tpl["exclude_items"] = [v for v in tpl.get("exclude_items", []) if v in items]
-    return tpl, warnings
+    step["exclude_items"] = [v for v in step.get("exclude_items", []) if v in items]
+    return step, warnings
 
 
 # ── Report building ──────────────────────────────────────────────────────────
@@ -254,24 +365,36 @@ def build_reports(
     return reports
 
 
-def run_template(
-    tpl: dict, df: pd.DataFrame, start: date, end: date, all_outlets: list[str],
-) -> tuple[list[dict[str, tuple[pd.DataFrame, str]]], list[str]]:
+def run_step(step: dict, df: pd.DataFrame, start: date, end: date,
+             all_outlets: list[str]) -> dict:
     """
-    Run every report type in a template.
-    Returns (list of report dicts — one per report type, warnings).
+    Run one step. Never raises: returns
+    {"label", "reports": {tab: (df, title)}, "warnings": [...], "error": str|None}.
     """
-    tpl, warnings = resolve_template(tpl, df)
-    blocks = []
-    for rtype in tpl["reports"]:
-        blocks.append(build_reports(
-            df, rtype, start, end,
-            outlets=tpl["outlets"], all_outlets=all_outlets,
-            categories=tpl["categories"],
-            exclude_items=tpl["exclude_items"],
-            include_items=tpl["include_items"],
-            exclude_keywords=tpl["exclude_keywords"],
-            visible_cols=tpl["visible_cols"],
-            top_n=tpl["top_n"],
-        ))
-    return blocks, warnings
+    result = {"label": step["label"], "reports": {}, "warnings": [], "error": None}
+    try:
+        clean, warns = resolve_step(step, df)
+        result["warnings"] = warns
+        result["reports"] = build_reports(
+            df, clean["report"], start, end,
+            outlets=clean["outlets"], all_outlets=all_outlets,
+            categories=clean["categories"],
+            exclude_items=clean["exclude_items"],
+            include_items=clean["include_items"],
+            exclude_keywords=clean["exclude_keywords"],
+            visible_cols=clean["visible_cols"],
+            top_n=clean["top_n"],
+        )
+    except Exception as exc:   # one bad step must not stop the others
+        result["error"] = str(exc)
+    return result
+
+
+def run_template(tpl: dict, df: pd.DataFrame, start: date, end: date,
+                 all_outlets: list[str]) -> list[dict]:
+    """Run every step of a template, in order. One result dict per step."""
+    return [run_step(step, df, start, end, all_outlets) for step in tpl["reports"]]
+
+
+def has_data(result: dict) -> bool:
+    return any(len(rdf) > 1 for rdf, _ in result["reports"].values())

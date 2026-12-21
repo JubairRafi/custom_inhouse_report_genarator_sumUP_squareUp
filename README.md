@@ -81,17 +81,21 @@ Each sheet has:
 
 ## 📁 Templates (Square page)
 
-A template saves a report setup so you don't rebuild it every time.
+A template is your whole reporting routine: a list of reports, **each with its own filters**.
+Running it gives **one Excel file with one sheet per report**.
 
-**Save one:** set the outlets, categories, excluded / *only these* products, auto-exclude words,
-visible columns and Top 10/5 on the Square page. Then, in **📁 Templates**, type a name, pick one or
-more report types (e.g. Top + Worst 5) and click **Save template**. Dates are not saved.
+**Build one (once):**
+1. Upload a Square CSV. In **📁 Templates**, choose **➕ New template…** and type a name (e.g. *Weekly routine*).
+2. Set the filters on the page for the first report: outlets, categories, excluded / *only these*
+   products, auto-exclude words, visible columns and Top 10/5.
+3. Under **➕ Add this report**, pick the report type (and optionally a sheet name), then click **Add**.
+4. Change the filters for the next report and click **Add** again. Repeat for every report.
 
-**Run them:** upload the Square CSV, pick the dates, choose the templates and click **Run**.
-You get **one Excel file with one sheet per template**. When a template has several report types,
-they stack on that sheet.
+**Run it (every time):** upload the CSV, pick the dates, select the template and click **▶ Run**.
+Each report has its own tab, and the download has one sheet per report. Dates are never saved.
 
-**Load into page** fills the settings with a template so you can tweak it, then save it again with *Overwrite* ticked.
+**Edit a report:** 📥 loads its filters into the page → change them → 💾 saves them back
+(keeps its name and type). ↑ / ↓ reorder, 🗑 removes.
 
 **Auto-exclude words** (default `bag, annulé`) remove any product whose name contains the word as a
 whole word, ignoring case and accents. `bag` removes *Paper Bag* and *Bags* but keeps *Baguette*.
